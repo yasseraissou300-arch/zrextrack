@@ -169,6 +169,21 @@ export async function POST(request: NextRequest) {
         swap_count: p.swap.count,
       })),
 
+      // Colis analysés : description brute + ce que le matcher en a compris.
+      // Une couleur absente de variant_colors = mot non reconnu (faute de frappe).
+      parcels: [
+        ...swappables.map((p) => ({ role: 'swappable' as const, p })),
+        ...targets.map((p) => ({ role: 'cible' as const, p })),
+      ].map(({ role, p }) => ({
+        role,
+        tracking: p.trackingNumber,
+        description: p.rawDescription,
+        variant_colors: p.variantColors,
+        variant_sizes: p.variantSizes,
+        quantity: p.quantity,
+        wilaya: p.wilayaCode,
+      })),
+
       // Analyse pair-à-pair pour comprendre l'origine de « 0 matchs »
       pair_analysis: {
         total_pairs: swappables.length * targets.length,
