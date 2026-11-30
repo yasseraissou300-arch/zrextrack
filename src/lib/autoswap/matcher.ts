@@ -659,6 +659,17 @@ function scorePair(
       warnings.push(`Écart de prix : ${s.amount.toFixed(0)} → ${t.amount.toFixed(0)} DA`);
   }
 
+  // Même taille RÉELLE (pas seulement « équivalente » via la table du
+  // marchand) : le client reçoit exactement ce qu'il a commandé → priorité.
+  const sameRealSize =
+    s.variantSizes.length > 0 &&
+    s.variantSizes.length === t.variantSizes.length &&
+    s.variantSizes.every((x) => t.variantSizes.includes(x));
+  const sizeBonus = sameRealSize ? 15 : 0;
+  if (!sameRealSize) {
+    warnings.push(`Taille équivalente : ${s.variantSizes.join('/')} → ${t.variantSizes.join('/')}`);
+  }
+
   // En mode strict, plus de warning variante (impossible que ça arrive).
   // On garde uniquement les infos contextuelles non bloquantes.
   if (!sameCity && !sameWilaya) {
@@ -672,7 +683,7 @@ function scorePair(
     confidence: match.confidence,
     sharedColors: match.sharedColors,
     sharedSizes: match.sharedSizes,
-    score: base + geoBonus + priceBonus,
+    score: base + geoBonus + priceBonus + sizeBonus,
     sameCity,
     sameWilaya,
     warnings,

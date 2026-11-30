@@ -421,3 +421,35 @@ describe('fautes de frappe relevées le 2026-11-30 (captures ZR)', () => {
     ).toEqual(['gris']);
   });
 });
+
+describe('préférence pour la taille réelle identique', () => {
+  it('« bagie 46 » va vers la commande « Bagie 46 » plutôt que « Beige 48 » (taille équivalente)', () => {
+    const src = colis({
+      id: 'SRC',
+      trackingNumber: 'SRC-BAGIE',
+      situation: 'Ne répond pas 3',
+      desc: 'Veste EMY( EMY )( / bagie 46 ) :  - 1',
+    } as Partial<ZRParcel>);
+    const t48 = colis({
+      id: 'T48',
+      trackingNumber: 'T-48',
+      state: { name: 'commande_recue' },
+      desc: 'Veste EMY( EMY )( 48 / Beige ) :  - 1',
+    } as Partial<ZRParcel>);
+    const t46 = colis({
+      id: 'T46',
+      trackingNumber: 'T-46',
+      state: { name: 'commande_recue' },
+      desc: 'Veste EMY( EMY )( Bagie 46 ) :  - 1',
+    } as Partial<ZRParcel>);
+    for (const order of [
+      [src, t48, t46],
+      [src, t46, t48],
+    ]) {
+      const p = matchSwappables(order, { sizeEquivalences: { emy: [['46', '48', '50']] } });
+      expect(p).toHaveLength(1);
+      expect(p[0].target.tracking).toBe('T-46');
+      expect(p[0].warnings.join(' ')).not.toContain('Taille équivalente');
+    }
+  });
+});
