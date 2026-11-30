@@ -396,3 +396,28 @@ describe('isTarget — états « pas encore expédiée »', () => {
       );
   });
 });
+
+describe('fautes de frappe relevées le 2026-11-30 (captures ZR)', () => {
+  it('« bagie » = beige, « maroon » = marron, « Noire44 » collé', () => {
+    expect(parseProductsDescription('Veste EMY( EMY )( / bagie 46 ) :  - 1')).toMatchObject({
+      variantColors: ['beige'],
+      variantSizes: ['46'],
+    });
+    expect(parseProductsDescription('Veste EMY( EMY )( Bagie 46 ) :  - 1').variantColors).toEqual([
+      'beige',
+    ]);
+    expect(parseProductsDescription('Veste Cachemire( vstf )( / maroon 48 ) :  - 1')).toMatchObject(
+      { variantColors: ['marron'], variantSizes: ['48'] }
+    );
+    expect(parseProductsDescription('Veste EMY( EMY )( / Noire44 ) :  - 1')).toMatchObject({
+      variantColors: ['noir'],
+      variantSizes: ['44'],
+    });
+  });
+
+  it('« Gris foncé » = gris (le qualificatif n’empêche pas le swap)', () => {
+    expect(
+      parseProductsDescription('Veste EMY( EMY )( 50 / Gris foncé ) :  - 1').variantColors
+    ).toEqual(['gris']);
+  });
+});
