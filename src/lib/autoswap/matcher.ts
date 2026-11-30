@@ -98,6 +98,32 @@ const COLOR_ALIASES: Record<string, string> = {
   gernat: 'grenat',
   bordeaux: 'bordeaux',
   burgundy: 'bordeaux',
+  bordeau: 'bordeaux',
+  bordo: 'bordeaux',
+  // Fautes de frappe relevées dans les colis swappables / cibles (2026-11-30).
+  // Liste EXPLICITE (pas de rapprochement approximatif : « voile » est une
+  // anagramme d'« olive », « argent » de « grenat »).
+  bagie: 'beige',
+  baige: 'beige',
+  bage: 'beige',
+  beig: 'beige',
+  beije: 'beige',
+  beij: 'beige',
+  beje: 'beige',
+  bej: 'beige',
+  biege: 'beige',
+  bege: 'beige',
+  maroon: 'marron',
+  maron: 'marron',
+  marone: 'marron',
+  maronne: 'marron',
+  marrone: 'marron',
+  nior: 'noir',
+  noirr: 'noir',
+  blan: 'blanc',
+  blance: 'blanc',
+  roze: 'rose',
+  rouje: 'rouge',
 };
 
 // Tailles standards alpha. Les tailles numériques (38, 40, 42…) sont détectées
@@ -675,7 +701,8 @@ function toSwappableSide(p: NormalizedParcel, sharedColors: string[], sharedSize
     city: p.cityName,
     product: p.productName,
     variantColor: formatMatched(sharedColors) || formatMatched(p.variantColors),
-    variantSize: formatMatched(sharedSizes) || formatMatched(p.variantSizes),
+    // Tailles RÉELLES du colis (pas le représentant du groupe d'équivalence).
+    variantSize: formatMatched(p.variantSizes) || formatMatched(sharedSizes),
     quantity: p.quantity,
     amount: p.amount,
   };
@@ -691,7 +718,7 @@ function toTargetSide(p: NormalizedParcel, sharedColors: string[], sharedSizes: 
     city: p.cityName,
     product: p.productName,
     variantColor: formatMatched(sharedColors) || formatMatched(p.variantColors),
-    variantSize: formatMatched(sharedSizes) || formatMatched(p.variantSizes),
+    variantSize: formatMatched(p.variantSizes) || formatMatched(sharedSizes),
     quantity: p.quantity,
     amount: p.amount,
     // Tout ce dont execute/route.ts a besoin pour construire le payload de swap.
