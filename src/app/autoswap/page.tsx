@@ -1,7 +1,7 @@
 'use client';
 
 import AppLayout from '@/components/ui/AppLayout';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Repeat,
   Search,
@@ -23,9 +23,11 @@ import {
   BarChart3,
   X,
   ChevronRight,
+  Copy,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { MatchProposal, PreviewResponse, Confidence } from '@/lib/autoswap/types';
+import { isReadyProposal } from '@/lib/autoswap/checks';
 import { loadSyncSettings, zrReady } from '@/lib/sync-settings-client';
 
 // ZRExpress restreint l'exécution des swaps via API key (403 ApiKeyNotAllowed).
@@ -36,6 +38,11 @@ import { loadSyncSettings, zrReady } from '@/lib/sync-settings-client';
 //   https://app.zrexpress.app/parcels/default/{parcelUuid}
 const parcelDetailUrl = (parcelUuid: string) =>
   `https://app.zrexpress.app/parcels/default/${parcelUuid}`;
+// Page « Swaps » de ZRExpress (bouton « Créer un swap » de chaque colis).
+const ZR_SWAP_URL = 'https://app.zrexpress.app/parcel-swap';
+
+// Filtre de la liste : prêts = Exact/Confirmé sans blocage (voir checks.ts).
+type StatusFilter = 'ALL' | 'READY' | 'REVIEW';
 
 const CONFIDENCE_META: Record<
   Confidence,
@@ -95,7 +102,7 @@ export default function AutoSwapPage() {
   const [diag, setDiag] = useState<any | null>(null);
   const [diagLoading, setDiagLoading] = useState(false);
 
-  const [filterConfidence, setFilterConfidence] = useState<'ALL' | Confidence>('ALL');
+  const [filterStatus, setFilterStatus] = useState<StatusFilter>('ALL');
   const [onlySameCity, setOnlySameCity] = useState(false);
   // Exclure les commandes « Prêt à expédier » des cibles (choix mémorisé).
   const [excludeReadyToShip, setExcludeReadyToShip] = useState(false);
@@ -238,14 +245,21 @@ export default function AutoSwapPage() {
 
   const proposalKey = (p: MatchProposal) => `${p.swappable.id}::${p.target.id}`;
 
+  const readyCount = useMemo(
+    () => (preview ? preview.proposals.filter(isReadyProposal).length : 0),
+    [preview]
+  );
+  const reviewCount = (preview?.proposals.length ?? 0) - readyCount;
+
   const filteredProposals: MatchProposal[] = useMemo(() => {
     if (!preview) return [];
     return preview.proposals.filter((p) => {
-      if (filterConfidence !== 'ALL' && p.confidence !== filterConfidence) return false;
+      if (filterStatus === 'READY' && !isReadyProposal(p)) return false;
+      if (filterStatus === 'REVIEW' && isReadyProposal(p)) return false;
       if (onlySameCity && !p.same_city) return false;
       return true;
     });
-  }, [preview, filterConfidence, onlySameCity]);
+  }, [preview, filterStatus, onlySameCity]);
 
   return (
     <AppLayout>
@@ -266,11 +280,12 @@ export default function AutoSwapPage() {
         <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-start gap-3">
           <Info size={18} className="text-blue-600 shrink-0 mt-0.5" />
           <div className="text-sm text-blue-900">
-            <strong>Mode copilote :</strong> ZRExpress n'autorise pas encore l'exécution des swaps
-            via API externe. AutoTim trouve les matchs (produit + couleur + taille + quantité
-            identiques) et te donne pour chaque match
-            <strong> deux liens directs</strong> : l'ancien colis et la nouvelle commande. Tu les
-            ouvres côte à côte dans ZRExpress et tu valides le swap.
+            <strong>Mode copilote :</strong> ZRExpress refuse encore les swaps faits par API.
+            AutoTim trouve les matchs (produit + couleur + taille + quantité identiques) et vérifie
+            chaque client : la commande doit être sa <strong>seule commande active</strong>, pas «
+            Prêt à expédier », pas à 0 DA. Sinon le match passe en <strong>À vérifier</strong> avec
+            la raison. Chaque match a une <strong>fiche</strong> : ouvre le swap (le tracking est
+            copié), puis copie le client, le prix et la commande à supprimer.
           </div>
         </div>
 
@@ -665,21 +680,23 @@ export default function AutoSwapPage() {
         {/* Filters */}
         {preview && preview.proposals.length > 0 && (
           <div className="bg-white dark:bg-stone-900 card-soft p-4 flex items-center gap-3 flex-wrap">
-            <Filter size={16} className="text-stone-400 dark:text-stone-500" />
+            <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-green-700 dark:text-green-400">
+              <CheckCircle2 size={16} />
+              {readyCount} prêt{readyCount > 1 ? 's' : ''} à swapper
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-amber-700 dark:text-amber-400">
+              <AlertTriangle size={16} />
+              {reviewCount} à vérifier
+            </span>
+            <Filter size={16} className="text-stone-400 dark:text-stone-500 ml-2" />
             <select
-              value={filterConfidence}
-              onChange={(e) => setFilterConfidence(e.target.value as 'ALL' | Confidence)}
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value as StatusFilter)}
               className="text-sm border border-stone-200 dark:border-stone-700 rounded-lg px-3 py-1.5"
             >
               <option value="ALL">Tous les matchs ({preview.stats.matches_count})</option>
-              <option value="EXACT">Exact UUID ({preview.stats.by_confidence.EXACT})</option>
-              <option value="STRONG">
-                Couleur + taille confirmées ({preview.stats.by_confidence.STRONG})
-              </option>
-              <option value="WEAK">
-                Partiels — au moins 1 couleur + 1 taille communes (
-                {preview.stats.by_confidence.WEAK})
-              </option>
+              <option value="READY">Prêts à swapper ({readyCount})</option>
+              <option value="REVIEW">À vérifier ({reviewCount})</option>
             </select>
             <label className="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-200">
               <input
@@ -725,95 +742,99 @@ export default function AutoSwapPage() {
                   <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
                     {filteredProposals.map((p) => {
                       const key = proposalKey(p);
-                      const meta = CONFIDENCE_META[p.confidence];
+                      // Exact/Confirmé mais bloqué par la vérif → « À vérifier ».
+                      const blocked = p.check?.ready === false;
+                      const meta = blocked ? CONFIDENCE_META.WEAK : CONFIDENCE_META[p.confidence];
                       return (
-                        <tr
-                          key={key}
-                          className="hover:bg-violet-50/50 dark:hover:bg-white/[0.04] align-top"
-                        >
-                          <td className="px-4 py-3">
-                            <div className="font-mono text-xs text-stone-900 dark:text-stone-100">
-                              {p.swappable.tracking}
-                            </div>
-                            <div className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
-                              {p.swappable.customer || '—'}
-                            </div>
-                            <span
-                              className={`inline-block mt-1 text-[10px] font-medium px-1.5 py-0.5 rounded border ${meta.bg} ${meta.text} ${meta.border}`}
-                            >
-                              {meta.label}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3">
-                            <div className="font-medium text-stone-900 dark:text-stone-100">
-                              {p.target.customer || '—'}
-                            </div>
-                            <div className="text-xs text-stone-500 dark:text-stone-400">
-                              {p.target.customerPhone}
-                            </div>
-                            <div className="font-mono text-[10px] text-stone-400 dark:text-stone-500 mt-0.5">
-                              {p.target.tracking}
-                            </div>
-                          </td>
-                          <td className="px-4 py-3">
-                            <div className="text-stone-900 dark:text-stone-100">
-                              {p.swappable.product}
-                            </div>
-                            <div className="text-xs text-stone-500 dark:text-stone-400">
-                              {p.swappable.variantColor && `${p.swappable.variantColor}`}
-                              {p.swappable.variantSize && ` · T.${p.swappable.variantSize}`}
-                              {p.swappable.quantity > 1 && ` · ${p.swappable.quantity}×`}
-                            </div>
-                          </td>
-                          <td className="px-4 py-3">
-                            <div className="flex items-center gap-1 text-stone-900 dark:text-stone-100 text-xs">
-                              <MapPin
-                                size={11}
-                                className={
-                                  p.same_city
-                                    ? 'text-green-600'
-                                    : 'text-stone-400 dark:text-stone-500'
-                                }
-                              />
-                              {p.swappable.city}
-                            </div>
-                            {!p.same_city && (
-                              <div className="text-[10px] text-stone-400 dark:text-stone-500 mt-0.5">
-                                → {p.target.city}
+                        <Fragment key={key}>
+                          <tr className="hover:bg-violet-50/50 dark:hover:bg-white/[0.04] align-top">
+                            <td className="px-4 py-3">
+                              <div className="font-mono text-xs text-stone-900 dark:text-stone-100">
+                                {p.swappable.tracking}
                               </div>
-                            )}
-                            {p.same_city && (
-                              <div className="text-[10px] text-green-600 mt-0.5">✓ même ville</div>
-                            )}
-                          </td>
-                          <td className="px-4 py-3 text-right font-medium text-green-700">
-                            +{p.estimated_savings.toFixed(0)} DA
-                          </td>
-                          <td className="px-4 py-3">
-                            <div className="flex flex-col gap-1 items-stretch min-w-[180px]">
-                              <a
-                                href={parcelDetailUrl(p.swappable.id)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="flex items-center justify-center gap-1.5 text-xs btn-brand font-medium px-3 py-1.5 rounded-md transition-colors"
-                                title="Ouvre la fiche du colis à rediriger dans ZRExpress"
+                              <div className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
+                                {p.swappable.customer || '—'}
+                              </div>
+                              <span
+                                className={`inline-block mt-1 text-[10px] font-medium px-1.5 py-0.5 rounded border ${meta.bg} ${meta.text} ${meta.border}`}
                               >
-                                <ExternalLink size={12} />
-                                Voir l'ancien colis
-                              </a>
-                              <a
-                                href={parcelDetailUrl(p.target.id)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="flex items-center justify-center gap-1.5 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium px-3 py-1.5 rounded-md transition-colors"
-                                title="Ouvre la fiche de la nouvelle commande dans ZRExpress"
-                              >
-                                <ExternalLink size={12} />
-                                Voir la nouvelle commande
-                              </a>
-                            </div>
-                          </td>
-                        </tr>
+                                {meta.label}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="font-medium text-stone-900 dark:text-stone-100">
+                                {p.target.customer || '—'}
+                              </div>
+                              <div className="text-xs text-stone-500 dark:text-stone-400">
+                                {p.target.customerPhone}
+                              </div>
+                              <div className="font-mono text-[10px] text-stone-400 dark:text-stone-500 mt-0.5">
+                                {p.target.tracking}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="text-stone-900 dark:text-stone-100">
+                                {p.swappable.product}
+                              </div>
+                              <div className="text-xs text-stone-500 dark:text-stone-400">
+                                {p.swappable.variantColor && `${p.swappable.variantColor}`}
+                                {p.swappable.variantSize && ` · T.${p.swappable.variantSize}`}
+                                {p.swappable.quantity > 1 && ` · ${p.swappable.quantity}×`}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="flex items-center gap-1 text-stone-900 dark:text-stone-100 text-xs">
+                                <MapPin
+                                  size={11}
+                                  className={
+                                    p.same_city
+                                      ? 'text-green-600'
+                                      : 'text-stone-400 dark:text-stone-500'
+                                  }
+                                />
+                                {p.swappable.city}
+                              </div>
+                              {!p.same_city && (
+                                <div className="text-[10px] text-stone-400 dark:text-stone-500 mt-0.5">
+                                  → {p.target.city}
+                                </div>
+                              )}
+                              {p.same_city && (
+                                <div className="text-[10px] text-green-600 mt-0.5">
+                                  ✓ même ville
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-right font-medium text-green-700">
+                              +{p.estimated_savings.toFixed(0)} DA
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="flex flex-col gap-1 items-stretch min-w-[180px]">
+                                <a
+                                  href={parcelDetailUrl(p.swappable.id)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="flex items-center justify-center gap-1.5 text-xs btn-brand font-medium px-3 py-1.5 rounded-md transition-colors"
+                                  title="Ouvre la fiche du colis à rediriger dans ZRExpress"
+                                >
+                                  <ExternalLink size={12} />
+                                  Voir l'ancien colis
+                                </a>
+                                <a
+                                  href={parcelDetailUrl(p.target.id)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="flex items-center justify-center gap-1.5 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium px-3 py-1.5 rounded-md transition-colors"
+                                  title="Ouvre la fiche de la nouvelle commande dans ZRExpress"
+                                >
+                                  <ExternalLink size={12} />
+                                  Voir la nouvelle commande
+                                </a>
+                              </div>
+                            </td>
+                          </tr>
+                          <SwapSheetRow p={p} />
+                        </Fragment>
                       );
                     })}
                   </tbody>
@@ -828,6 +849,95 @@ export default function AutoSwapPage() {
           ))}
       </div>
     </AppLayout>
+  );
+}
+
+async function copyText(value: string, what: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(value);
+    toast.success(`${what} copié : ${value}`);
+  } catch {
+    toast.error('Copie impossible : sélectionne le texte à la main');
+  }
+}
+
+function CopyValue({ label, value, display }: { label: string; value: string; display?: string }) {
+  if (!value) {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-md border border-stone-200 dark:border-stone-700 px-2 py-1 text-stone-400">
+        {label} : —
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => void copyText(value, label.replace(/^\d\.\s*/, ''))}
+      title={`Copier : ${value}`}
+      className="inline-flex items-center gap-1.5 rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 hover:border-violet-300 hover:bg-violet-50 dark:hover:bg-white/[0.06] px-2 py-1 transition-colors"
+    >
+      <span className="text-stone-500 dark:text-stone-400">{label}</span>
+      <span className="font-mono font-semibold text-stone-900 dark:text-stone-100">
+        {display ?? value}
+      </span>
+      <Copy size={11} className="text-stone-400" />
+    </button>
+  );
+}
+
+// Fiche prête à recopier dans la fenêtre « Créer un swap » de ZRExpress,
+// précédée des motifs de blocage de la vérification automatique.
+function SwapSheetRow({ p }: { p: MatchProposal }) {
+  const sheet = p.sheet;
+  const blockers = p.check?.blockers ?? [];
+  if (!sheet) return null;
+  const where = [sheet.delivery, sheet.hubName, sheet.commune, sheet.wilaya]
+    .filter(Boolean)
+    .join(' · ');
+  const openSwap = async () => {
+    // Copie d'abord (la page doit avoir le focus), puis ouvre ZR › Swaps :
+    // il reste à coller le tracking dans « Rechercher ».
+    await copyText(sheet.sourceTracking, 'Tracking du colis');
+    window.open(ZR_SWAP_URL, '_blank', 'noopener,noreferrer');
+  };
+  return (
+    <tr className="bg-stone-50/70 dark:bg-white/[0.02]">
+      <td colSpan={6} className="px-4 pt-0 pb-3">
+        {blockers.length > 0 && (
+          <ul className="mb-2 space-y-0.5 text-xs text-amber-800 dark:text-amber-300">
+            {blockers.map((b) => (
+              <li key={b} className="flex items-start gap-1.5">
+                <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+                {b}
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button
+            type="button"
+            onClick={() => void openSwap()}
+            title="Copie le tracking du colis et ouvre ZRExpress › Swaps"
+            className="inline-flex items-center gap-1.5 btn-brand font-medium px-3 py-1.5 rounded-md transition-colors"
+          >
+            <ExternalLink size={12} />
+            1. Ouvrir le swap
+          </button>
+          <CopyValue label="Colis" value={sheet.sourceTracking} />
+          <CopyValue label="2. Client existant" value={sheet.clientPhone} />
+          <span className="inline-flex items-center gap-1.5 rounded-md border border-stone-200 dark:border-stone-700 px-2 py-1">
+            <span className="text-stone-500 dark:text-stone-400">3. Livraison</span>
+            <span className="font-semibold text-stone-900 dark:text-stone-100">{where || '—'}</span>
+          </span>
+          <CopyValue
+            label="4. Prix"
+            value={sheet.price > 0 ? String(sheet.price) : ''}
+            display={`${sheet.price} DA`}
+          />
+          <CopyValue label="5. Puis supprimer" value={sheet.deleteTracking} />
+        </div>
+      </td>
+    </tr>
   );
 }
 

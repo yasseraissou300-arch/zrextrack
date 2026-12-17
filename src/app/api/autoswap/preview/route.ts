@@ -4,6 +4,8 @@ import { createClient, createServiceClient } from '@/lib/supabase/server';
 import { fetchAllParcels } from '@/lib/zrexpress/parcels';
 import { getZrCredentials, ZR_NOT_CONFIGURED } from '@/lib/zrexpress/credentials';
 import { matchSwappables, splitSourcesAndTargets } from '@/lib/autoswap/matcher';
+import { isReadyProposal } from '@/lib/autoswap/checks';
+import { loadZrGeo } from '@/lib/zrexpress/territories';
 import type { PreviewResponse, ZRParcel } from '@/lib/autoswap/types';
 import { resolveTenant } from '@/lib/auth/tenant';
 
@@ -48,14 +50,21 @@ export async function POST(request: NextRequest) {
 
     const parcels = (await fetchAllParcels(token, tenantId)) as ZRParcel[];
 
+    // Noms des bureaux stop desk pour la fiche de swap (cache 6 h). Échec →
+    // fiche sans nom de bureau, le scan continue.
+    const geo = await loadZrGeo({ token, tenantId }).catch(() => null);
+    const hubNames = Object.fromEntries((geo?.hubs ?? []).map((h) => [h.id, h.name]));
+
     const { swappables, targets } = splitSourcesAndTargets(parcels, { excludeReadyToShip });
-    const proposals = matchSwappables(parcels, { sizeEquivalences, excludeReadyToShip });
+    const proposals = matchSwappables(parcels, { sizeEquivalences, excludeReadyToShip, hubNames });
 
     const byConfidence = { EXACT: 0, STRONG: 0, WEAK: 0 };
     let totalSavings = 0;
+    let readyCount = 0;
     for (const p of proposals) {
       byConfidence[p.confidence] += 1;
       totalSavings += p.estimated_savings;
+      if (isReadyProposal(p)) readyCount += 1;
     }
 
     const response: PreviewResponse = {
@@ -65,6 +74,8 @@ export async function POST(request: NextRequest) {
         total_swappable: swappables.length,
         total_targets: targets.length,
         matches_count: proposals.length,
+        ready_count: readyCount,
+        review_count: proposals.length - readyCount,
         total_savings: totalSavings,
         by_confidence: byConfidence,
       },

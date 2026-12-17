@@ -8,8 +8,9 @@
 // via des listes connues. Ça permet d'extraire la variante même quand le format
 // n'a aucune structure.
 
-import type { ZRParcel, NormalizedParcel, MatchProposal, Confidence } from './types';
+import type { ZRParcel, NormalizedParcel, MatchProposal, Confidence, SwapCheck } from './types';
 import { norm } from '@/lib/zrexpress/status';
+import { buildClientIndex, buildSwapSheet, checkTarget } from './checks';
 
 // ── Lecture défensive des champs ZRExpress ──────────────────────────────────
 // L'API n'est pas cohérente sur la forme de `state` / `situation` selon les
@@ -321,7 +322,9 @@ export function normalizeParcel(p: ZRParcel): NormalizedParcel {
       country: p.deliveryAddress?.country ?? null,
       coordinates: p.deliveryAddress?.coordinates,
     },
-    hubId: p.deliveryAddress?.hubId || null,
+    // /parcels/search renvoie le bureau en champ de premier niveau.
+    hubId: p.deliveryAddress?.hubId || p.hubDeliveryId || null,
+    hubName: p.deliveryAddress?.hubName || null,
     deliveryType: p.deliveryType ?? null,
     stateName: readState(p),
     situation: readSituation(p),
@@ -751,6 +754,8 @@ export interface MatchOptions {
   sizeEquivalences?: Record<string, string[][]>;
   // true → les commandes « Prêt à expédier » ne sont pas proposées comme cibles.
   excludeReadyToShip?: boolean;
+  // Noms des bureaux stop desk par id (loadZrGeo) pour la fiche de swap.
+  hubNames?: Record<string, string>;
 }
 
 export function matchSwappables(
@@ -761,20 +766,39 @@ export function matchSwappables(
   const normalized = allParcels.map(normalizeParcel);
   const swappables = normalized.filter(isSwappable);
   const targets = normalized.filter(targetFilter(options));
+  // Tous les colis (livrés compris) : sert à trouver les autres commandes
+  // du client cible.
+  const clients = buildClientIndex(normalized);
+  const swappableSet = new Set(swappables);
 
-  type Candidate = { s: NormalizedParcel; t: NormalizedParcel; result: MatchResult };
+  type Candidate = {
+    s: NormalizedParcel;
+    t: NormalizedParcel;
+    result: MatchResult;
+    check: SwapCheck;
+  };
   const candidates: Candidate[] = [];
 
   for (const s of swappables) {
     for (const t of targets) {
       const match = productConfidence(s, t, equiv);
       if (!match) continue;
-      candidates.push({ s, t, result: scorePair(s, t, match) });
+      candidates.push({
+        s,
+        t,
+        result: scorePair(s, t, match),
+        check: checkTarget(t, s, clients, swappableSet),
+      });
     }
   }
 
-  // Tri par score desc — affectation gloutonne 1-to-1.
-  candidates.sort((a, b) => b.result.score - a.result.score);
+  // Affectation gloutonne 1-to-1 : d'abord les paires faisables telles
+  // quelles (Exact/Confirmé sans blocage), puis par score desc. Un colis qui
+  // matche une cible bloquée et une cible libre part vers la cible libre.
+  const actionable = (c: Candidate) => c.result.confidence !== 'WEAK' && c.check.ready;
+  candidates.sort(
+    (a, b) => Number(actionable(b)) - Number(actionable(a)) || b.result.score - a.result.score
+  );
 
   const usedSources = new Set<string>();
   const usedTargets = new Set<string>();
@@ -794,6 +818,8 @@ export function matchSwappables(
       same_wilaya: c.result.sameWilaya,
       estimated_savings: estimateSavings(c.s, c.t, c.result.sameCity),
       warnings: c.result.warnings,
+      check: c.check,
+      sheet: buildSwapSheet(c.s, c.t, options.hubNames),
     });
   }
 
