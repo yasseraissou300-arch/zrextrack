@@ -11,7 +11,9 @@ export interface ZRParcel {
   productsDescription?: string;
   isReturn?: boolean;
   type?: string;
-  deliveryType?: string;
+  deliveryType?: string; // 'home' | 'pickup-point'
+  // Bureau stop desk (champ de premier niveau dans /parcels/search).
+  hubDeliveryId?: string;
   customer?: {
     customerId?: string;
     name?: string;
@@ -103,6 +105,7 @@ export interface NormalizedParcel {
     coordinates?: { lat?: number; lng?: number };
   };
   hubId: string | null;
+  hubName: string | null;
   deliveryType: string | null;
   // Statut
   stateName: string;
@@ -119,6 +122,28 @@ export interface NormalizedParcel {
 }
 
 export type Confidence = 'EXACT' | 'STRONG' | 'WEAK';
+
+// Vérification automatique d'un match avant de le faire dans ZRExpress
+// (voir checks.ts). ready=false → à vérifier par le marchand.
+export interface SwapCheck {
+  ready: boolean;
+  // Motifs en clair, affichés tels quels dans l'UI.
+  blockers: string[];
+  // Autres commandes encore actives du client cible (risque de double colis).
+  otherOrders: { tracking: string; state: string }[];
+}
+
+// Fiche prête à recopier dans la fenêtre « Créer un swap » de ZRExpress.
+export interface SwapSheet {
+  sourceTracking: string; // colis à chercher dans ZRExpress › Swaps
+  clientPhone: string; // « Client existant » : numéro sans le 0 initial
+  delivery: string; // « À domicile » | « Stopdesk »
+  hubName: string | null; // bureau de la commande cible (Stopdesk)
+  commune: string | null;
+  wilaya: string;
+  price: number; // montant de la commande cible
+  deleteTracking: string; // commande d'origine à supprimer après le swap
+}
 
 export interface MatchProposal {
   swappable: {
@@ -170,6 +195,8 @@ export interface MatchProposal {
   same_wilaya: boolean;
   estimated_savings: number;
   warnings: string[];
+  check: SwapCheck;
+  sheet: SwapSheet;
 }
 
 export interface PreviewResponse {
@@ -179,6 +206,9 @@ export interface PreviewResponse {
     total_swappable: number;
     total_targets: number;
     matches_count: number;
+    // Matchs Exact/Confirmé sans blocage = faisables tels quels.
+    ready_count: number;
+    review_count: number;
     total_savings: number;
     by_confidence: { EXACT: number; STRONG: number; WEAK: number };
   };
