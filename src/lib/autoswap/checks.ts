@@ -8,6 +8,10 @@
 // vérifier. Les anciennes commandes livrées / recouvrées / revenues chez le
 // fournisseur ne comptent pas. Une cible « Prêt à expédier » (colis peut-être
 // déjà emballé) ou à 0 DA (prix oublié) est aussi à vérifier.
+// Un colis déjà au nom du client cible (même téléphone ou même id client ZR,
+// ex. un ancien swap vers lui non livré, puis il recommande) : ZRExpress
+// refuse ce swap (« Cette modification ne correspond pas à un swap ») → à
+// vérifier, jamais « Confirmé ».
 //
 // Module pur (aucune I/O) : utilisable côté serveur et dans la page.
 
@@ -68,6 +72,13 @@ function sameClientParcels(t: NormalizedParcel, index: ClientIndex): NormalizedP
   return [...found];
 }
 
+// Le colis source appartient déjà au client de la commande cible.
+export function isSameClient(s: NormalizedParcel, t: NormalizedParcel): boolean {
+  if (s.customerId && t.customerId && s.customerId === t.customerId) return true;
+  const sourceKeys = new Set(phoneKeys(s));
+  return phoneKeys(t).some((k) => sourceKeys.has(k));
+}
+
 // « commande_recue » → « Commande recue » (lisible dans un motif).
 function prettyState(raw: string): string {
   const s = (raw || '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -87,8 +98,14 @@ export function checkTarget(
     .filter((p) => p !== t && p !== s && !swappables.has(p) && isActiveOrder(p))
     .map((p) => ({ tracking: p.trackingNumber, state: prettyState(p.stateName) }));
 
-  const blockers = otherOrders.map(
-    (o) => `Le client a une autre commande active : ${o.tracking} (${o.state})`
+  const blockers: string[] = [];
+  if (isSameClient(s, t)) {
+    blockers.push(
+      'Le colis est déjà au nom de ce client (même téléphone) : ZR refuse un swap vers le même client'
+    );
+  }
+  blockers.push(
+    ...otherOrders.map((o) => `Le client a une autre commande active : ${o.tracking} (${o.state})`)
   );
   if (norm(t.stateName).includes('pret a expedier')) {
     blockers.push('Commande « Prêt à expédier » : le colis est peut-être déjà emballé');
