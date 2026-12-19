@@ -157,6 +157,61 @@ describe('vérification automatique — la commande cible elle-même', () => {
   });
 });
 
+describe('vérification automatique — colis déjà au nom du client cible', () => {
+  // Vu le 2026-12-18 (Benmansour) : ancien swap vers elle non livré, elle
+  // recommande la même veste → ZR refuse « ne correspond pas à un swap ».
+  it('même téléphone (écrit autrement) : à vérifier avec la raison', () => {
+    const [p] = matchSwappables([
+      source({ customer: { name: 'Benmansour', phone: { number1: '0555123456' } } }),
+      cible(),
+    ]);
+    expect(p.confidence).toBe('STRONG');
+    expect(p.check.ready).toBe(false);
+    expect(p.check.blockers[0]).toContain('même client');
+    expect(p.check.otherOrders).toEqual([]);
+    expect(isReadyProposal(p)).toBe(false);
+  });
+
+  it('même numéro en 2e téléphone du colis : à vérifier', () => {
+    const [p] = matchSwappables([
+      source({
+        customer: { name: 'A', phone: { number1: '0661000000', number2: '+213555123456' } },
+      }),
+      cible(),
+    ]);
+    expect(p.check.ready).toBe(false);
+  });
+
+  it('même identifiant client ZR, autre numéro : à vérifier', () => {
+    const [p] = matchSwappables([
+      source({ customer: { customerId: 'C-7', name: 'A', phone: { number1: '0661000000' } } }),
+      cible({ customer: { customerId: 'C-7', name: 'A', phone: { number1: '0555123456' } } }),
+    ]);
+    expect(p.check.ready).toBe(false);
+    expect(p.check.blockers[0]).toContain('même client');
+  });
+
+  it('autre client : pas de blocage', () => {
+    const [p] = matchSwappables([source(), cible()]);
+    expect(p.check.blockers).toEqual([]);
+  });
+
+  it('le colis part vers un autre client libre plutôt que vers son propre client', () => {
+    const libre = cible({
+      id: 'FREE',
+      trackingNumber: '16-FREE000002',
+      customer: { name: 'Libre', phone: { number1: '0770111222' } },
+    });
+    const [p] = matchSwappables([
+      source({ customer: { name: 'Benmansour', phone: { number1: '0555123456' } } }),
+      cible(),
+      libre,
+    ]);
+    expect(p.target.tracking).toBe('16-FREE000002');
+    expect(isReadyProposal(p)).toBe(true);
+  });
+});
+
 describe('affectation — une cible libre passe avant une cible bloquée', () => {
   it('le colis part vers le client sans autre commande', () => {
     // La cible bloquée a un meilleur score (même ville) mais un doublon.
